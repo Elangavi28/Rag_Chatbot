@@ -15,8 +15,11 @@ from app.config import get_settings
 from app.api.health import router as health_router
 from app.api.documents import router as documents_router
 from app.api.chat import router as chat_router
+from app.api.sources import router as sources_router
+from app.api.conversations import router as conversations_router
 from app.services.vector_store import get_vector_store_service
 from app.services.ollama_service import get_ollama_service
+from app.services.database_service import get_database_service
 
 # Configure application logging
 logging.basicConfig(
@@ -41,6 +44,10 @@ async def lifespan(app: FastAPI):
     vs = get_vector_store_service()
     total_docs = vs.collection.count()
     logger.info(f"ChromaDB initialized. Currently storing {total_docs} chunk vectors.")
+
+    # Ensure SQLite database is initialized
+    db = get_database_service()
+    logger.info(f"SQLite history database initialized at {settings.resolved_db_path}")
 
     yield
 
@@ -82,10 +89,21 @@ async def global_exception_handler(request: Request, exc: Exception):
         },
     )
 
-# Include API Routers
+# Include API Routers (support both /api prefix and root paths for maximum compatibility)
 app.include_router(health_router)
+app.include_router(health_router, prefix="/api")
+
 app.include_router(documents_router)
+app.include_router(documents_router, prefix="/api")
+
 app.include_router(chat_router)
+app.include_router(chat_router, prefix="/api")
+
+app.include_router(sources_router)
+app.include_router(sources_router, prefix="/api")
+
+app.include_router(conversations_router)
+app.include_router(conversations_router, prefix="/api")
 
 
 @app.get("/", tags=["Root"])

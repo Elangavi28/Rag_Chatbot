@@ -47,6 +47,8 @@ class RetrievalService:
 
             doc_name = str(doc.metadata.get("document_name", "Unknown"))
             page_num = doc.metadata.get("page_number")
+            source_url = doc.metadata.get("url")
+            source_type = doc.metadata.get("source_type", "file" if not source_url else "url")
 
             sources.append(
                 SourceReference(
@@ -59,6 +61,8 @@ class RetrievalService:
                     chunk_id=str(doc.metadata.get("chunk_id", "")),
                     excerpt=excerpt,
                     text=full_text,
+                    url=source_url,
+                    source_type=source_type,
                     relevance_score=similarity,
                     score=similarity,
                 )

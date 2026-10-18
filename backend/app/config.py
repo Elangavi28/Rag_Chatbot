@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     # Ollama Service Configuration
     OLLAMA_BASE_URL: str = "http://localhost:11434"
-    LLM_MODEL: str = "llama2"
+    LLM_MODEL: str = "qwen2.5:7b"
     EMBEDDING_MODEL: str = "nomic-embed-text"
 
     # ChromaDB Configuration
@@ -35,6 +35,10 @@ class Settings(BaseSettings):
 
     # CORS Configuration
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # Persistent SQLite Database & Web Ingestion Configuration
+    SQLITE_DATABASE_PATH: str = "./data/history.db"
+    USER_AGENT: str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 RAGChatbot/1.0"
 
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).parent.parent / ".env"),
@@ -79,6 +83,14 @@ class Settings(BaseSettings):
         chroma_path = (base_dir / self.CHROMA_PERSIST_DIRECTORY).resolve()
         chroma_path.mkdir(parents=True, exist_ok=True)
         return chroma_path
+
+    @property
+    def resolved_db_path(self) -> Path:
+        """Absolute path to SQLite database file, automatically ensuring parent directory exists."""
+        base_dir = Path(__file__).parent.parent
+        db_path = (base_dir / self.SQLITE_DATABASE_PATH).resolve()
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        return db_path
 
 
 @lru_cache()

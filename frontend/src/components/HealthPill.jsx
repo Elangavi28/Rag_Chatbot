@@ -74,7 +74,7 @@ export default function HealthPill({ backendOnline, ollamaHealth, totalChunks })
           <div className="health-item">
             <span>LLM Model</span>
             <span className="health-item-status" style={{ color: 'var(--text-main)' }}>
-              {ollamaHealth.llm || 'llama2'}
+              {ollamaHealth.llm || 'qwen2.5:7b'}
             </span>
           </div>
 

@@ -1,9 +1,8 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
   Menu,
   Sun,
   Moon,
-  PlusCircle,
   Trash2,
   BookOpen,
   ArrowRight,
@@ -16,11 +15,9 @@ export default function ChatWindow({
   messages,
   conversationTitle,
   setConversationTitle,
-  onNewChat,
   onClearChat,
   theme,
   onToggleTheme,
-  modelName = 'llama2',
   sourcesOpen,
   onToggleSources,
   libraryOpen,
@@ -70,15 +67,15 @@ export default function ChatWindow({
 
   return (
     <main className="chat-workspace">
-      {/* Slim Top Bar */}
+      {/* Clean, Minimal Top Bar */}
       <header className="chat-top-bar">
         <div className="top-bar-left">
           {onToggleLibrary && (
             <button
               className={`btn-ghost ${!libraryOpen ? 'active' : ''}`}
               onClick={onToggleLibrary}
-              aria-label={libraryOpen ? 'Collapse library' : 'Expand library'}
-              title={libraryOpen ? 'Collapse library rail' : 'Expand library rail'}
+              aria-label={libraryOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+              title={libraryOpen ? 'Collapse sidebar' : 'Expand sidebar'}
             >
               <Menu size={16} />
             </button>
@@ -92,28 +89,14 @@ export default function ChatWindow({
             aria-label="Conversation title"
             title="Edit conversation title"
           />
-
-          <span className="model-badge" title="Active local LLM">
-            {modelName}
-          </span>
         </div>
 
         <div className="top-bar-actions">
           <button
             className="btn-ghost"
-            onClick={onNewChat}
-            aria-label="New chat session"
-            title="Start new conversation"
-          >
-            <PlusCircle size={15} />
-            <span>New chat</span>
-          </button>
-
-          <button
-            className="btn-ghost"
             onClick={onClearChat}
-            aria-label="Clear chat history"
-            title="Clear current messages"
+            aria-label="Clear current conversation messages"
+            title="Clear current view"
           >
             <Trash2 size={15} />
             <span>Clear</span>
@@ -207,7 +190,6 @@ export default function ChatWindow({
                       content: streamingContent,
                       sources: streamingSources,
                       timestamp: 'Generating...',
-                      model: modelName,
                     }}
                     onSelectCitation={onSelectCitation}
                     onViewSources={onViewSources}
@@ -222,23 +204,23 @@ export default function ChatWindow({
                   </div>
                   <div className="skeleton-lines">
                     <div className="skeleton-line" style={{ width: '85%' }} />
-                    <div className="skeleton-line" style={{ width: '95%' }} />
-                    <div className="skeleton-line" style={{ width: '70%' }} />
+                    <div className="skeleton-line" style={{ width: '65%' }} />
+                    <div className="skeleton-line" style={{ width: '45%' }} />
                   </div>
                 </div>
               )}
             </div>
           )}
 
-          <div ref={messagesEndRef} style={{ height: 1 }} />
+          <div ref={messagesEndRef} />
         </div>
       </div>
 
-      {/* Sticky Bottom Composer */}
+      {/* Fixed Bottom Input Composer */}
       <Composer
         input={composerInput}
         setInput={setComposerInput}
-        onSend={() => onSendMessage(composerInput)}
+        onSend={() => onSendMessage()}
         onStop={onStopGenerating}
         isGenerating={isGenerating}
         documents={documents}

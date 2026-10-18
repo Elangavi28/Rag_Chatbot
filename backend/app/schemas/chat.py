@@ -13,6 +13,8 @@ class ChatRequest(BaseModel):
     question: str = Field(..., min_length=1, description="User's query")
     history: List[ChatMessage] = Field(default_factory=list, description="Recent conversation turns")
     document_ids: Optional[List[str]] = Field(default=None, description="Optional document IDs to scope retrieval")
+    conversation_id: Optional[str] = Field(default=None, description="Existing conversation UUID or None to create new")
+    session_id: Optional[str] = Field(default="default-user", description="Session or user ID")
 
 
 class SourceReference(BaseModel):
@@ -26,6 +28,8 @@ class SourceReference(BaseModel):
     chunk_id: str = Field(..., description="Unique identifier for the chunk")
     excerpt: str = Field(..., description="Relevant text excerpt retrieved from chunk")
     text: Optional[str] = Field(None, description="Alias for excerpt")
+    url: Optional[str] = Field(None, description="Source website URL if ingested from web")
+    source_type: Optional[str] = Field(default="file", description="'file' or 'url'")
     relevance_score: Optional[float] = Field(None, description="Similarity score [0.0 - 1.0]")
     score: Optional[float] = Field(None, description="Alias for relevance_score")
 
@@ -38,3 +42,4 @@ class ChatResponse(BaseModel):
     model: str = Field(..., description="Name of the model that generated the answer")
     duration_seconds: float = Field(..., description="Time taken in seconds")
     duration_ms: Optional[int] = Field(None, description="Time taken in milliseconds")
+    conversation_id: Optional[str] = Field(None, description="Active or newly created conversation ID")

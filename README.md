@@ -1,15 +1,15 @@
 # NexusRAG — End-to-End RAG Chatbot
 
-An enterprise-grade, locally running Retrieval-Augmented Generation (RAG) chatbot application built with **FastAPI**, **ChromaDB**, **Ollama (Llama 2 & Nomic Embed Text)**, **LangChain**, and **React (Vite)**.
+An enterprise-grade, locally running Retrieval-Augmented Generation (RAG) chatbot application built with **FastAPI**, **ChromaDB**, **Ollama (Qwen2.5 7B & Nomic Embed Text)**, **LangChain**, **SQLite**, and **React (Vite)**.
 
-NexusRAG enables users to upload PDF and TXT documents, chunk and index them into persistent vector storage, and query them with natural language questions. Responses are generated strictly from retrieved document excerpts using a local Llama 2 model, complete with source citations, page numbers, and similarity scores.
+NexusRAG enables users to upload PDF and TXT documents, ingest online articles and documentation via website URLs, chunk and index them into persistent vector storage, and query them with natural language questions. Responses are generated strictly from retrieved document excerpts using a local Qwen2.5 (7B) model, complete with source citations, page numbers, similarity scores, and persistent multi-session conversation history.
 
 ---
 
 ## 📸 Interface & Live Demo Showcase
 
 ### 💬 Interactive RAG Workspace & Grounded Sources
-> Natural language query grounded strictly against selected documents, featuring retrieved source passages with similarity match scores, page citations, and inline query editing.
+> Modern 3-pane layout featuring a permanently visible left sidebar with search history and instant upload actions, real-time grounded Q&A with Qwen2.5 7B, and an interactive right-hand retrieved sources panel.
 
 ![NexusRAG Interactive Workspace & Retrieved Sources](docs/images/nexusrag-demo-chat.png)
 
@@ -37,27 +37,37 @@ NexusRAG enables users to upload PDF and TXT documents, chunk and index them int
 ```mermaid
 flowchart TD
     subgraph Frontend["React Frontend (Vite)"]
-        UI[Document Upload & Chat Interface]
+        UI[Document Upload, Web URL Modal & Chat Interface]
+        HistPanel[Persistent Chat History Sidebar]
     end
 
     subgraph Backend["FastAPI Backend Server (:8000)"]
-        API[API Endpoints: /documents, /chat, /health]
+        API[API Endpoints: /documents, /ingest-url, /chat, /conversations, /sources]
         DP[Document Processor: PyPDF & RecursiveTextSplitter]
+        WBL[Web Loader: WebBaseLoader with SSRF Protection]
         RS[Retrieval Service & Prompt Synthesizer]
+        DBService[SQLite Database Service: history.db]
     end
 
     subgraph VectorDB["ChromaDB Vector Store (Persistent)"]
         Coll[(Collection: rag_knowledge_base)]
     end
 
+    subgraph RelationalDB["SQLite Database"]
+        HistDB[(history.db: conversations, messages, queries)]
+    end
+
     subgraph LocalOllama["Ollama Local Inference Server (:11434)"]
         EmbedModel[nomic-embed-text (768d)]
-        LLM[Llama 2 (7B)]
+        LLM[Qwen2.5 (7B)]
     end
 
     %% Ingestion Pipeline
-    UI -->|1. Upload PDF / TXT| API
-    API -->|2. Validate & Extract Text| DP
+    UI -->|1a. Upload PDF / TXT| API
+    UI -->|1b. Submit Web URL| API
+    API -->|2a. File Text Extraction| DP
+    API -->|2b. Validate & Fetch URL| WBL
+    WBL -->|Extract Content| DP
     DP -->|3. Split Chunks (800 chars / 150 overlap)| DP
     DP -->|4. Generate Embeddings| EmbedModel
     EmbedModel -->|5. Store Embeddings + Metadata| Coll
@@ -69,7 +79,10 @@ flowchart TD
     Coll -->|9. Top-K Chunks + Page #| RS
     RS -->|10. Synthesize Grounded Prompt| LLM
     LLM -->|11. Generate Answer| RS
-    RS -->|12. Return Answer + Source Citations| UI
+    RS -->|12. Save Q&A to SQLite| DBService
+    DBService -->|Persist History| HistDB
+    RS -->|13. Return Answer + Source Citations| UI
+    HistPanel <-->|Load & Filter History| API
 ```
 
 ---
@@ -80,21 +93,22 @@ flowchart TD
 - **Python 3.9+ / 3.14**: Core backend language
 - **FastAPI**: Modern, asynchronous web framework for RESTful APIs
 - **Uvicorn**: High-performance ASGI server
-- **LangChain & LangChain-Chroma & LangChain-Ollama**: RAG orchestration and vector store integrations
+- **LangChain & LangChain-Chroma & LangChain-Ollama & LangChain-Community**: RAG orchestration, `WebBaseLoader` for web scraping, and vector store integrations
+- **SQLite3**: Lightweight, persistent relational database for conversation sessions, messages, and search query history
 - **PyPDF**: PDF text and page-by-page metadata extraction
 - **Pydantic & Pydantic-Settings**: Request/response validation and environment configuration
 - **ChromaDB**: Lightweight, local persistent vector database
 
 ### Local AI Inference
 - **Ollama**: Local model execution engine
-- **Llama 2 (7B)**: Language model for grounded response generation
+- **Qwen2.5 (7B)**: State-of-the-art open-weights language model for grounded response generation
 - **nomic-embed-text**: 768-dimensional Ollama-compatible embedding model
 
 ### Frontend
 - **React 19**: Interactive component UI
 - **Vite 8**: Ultra-fast build tool and development server
 - **Lucide React**: Clean vector iconography
-- **Vanilla CSS**: Custom glassmorphism design system, dark mode, responsive layout
+- **Vanilla CSS**: Custom glassmorphism design system, dark mode, responsive 3-pane layout
 
 ---
 
@@ -111,10 +125,14 @@ Rag_projets/
 │   │   │   ├── __init__.py
 │   │   │   ├── health.py               # /health and /health/ollama endpoints
 │   │   │   ├── documents.py            # /documents/upload, list, and delete
+│   │   │   ├── sources.py              # /api/ingest-url and /api/sources endpoints
+│   │   │   ├── conversations.py        # /api/conversations and /api/search-history
 │   │   │   └── chat.py                 # /chat RAG query endpoint
 │   │   ├── services/
 │   │   │   ├── __init__.py
 │   │   │   ├── document_processor.py   # Text extraction and Recursive splitter
+│   │   │   ├── web_ingestion_service.py# WebBaseLoader URL extraction & chunking
+│   │   │   ├── database_service.py     # SQLite persistence for conversations & queries
 │   │   │   ├── embedding_service.py    # Ollama embeddings wrapper
 │   │   │   ├── vector_store.py         # Persistent ChromaDB client & operations
 │   │   │   ├── retrieval_service.py    # Cosine similarity search & sources builder
@@ -123,13 +141,17 @@ Rag_projets/
 │   │   ├── schemas/
 │   │   │   ├── __init__.py
 │   │   │   ├── chat.py                 # ChatRequest, ChatResponse, SourceReference
-│   │   │   └── document.py             # DocumentInfo, DocumentUploadResponse, etc.
+│   │   │   ├── document.py             # DocumentInfo, DocumentUploadResponse, etc.
+│   │   │   ├── sources.py              # UrlIngestRequest, UrlIngestResponse, SourceItem
+│   │   │   └── history.py              # Conversation, Message, SearchQuery schemas
 │   │   └── utils/
 │   │       ├── __init__.py
-│   │       └── file_validation.py      # Extension, size, sanitization, SHA256 ID
+│   │       ├── file_validation.py      # Extension, size, sanitization, SHA256 ID
+│   │       └── url_validator.py        # Strict SSRF, IP, scheme, and domain validation
 │   ├── data/
 │   │   ├── chroma/                     # ChromaDB persistent SQLite & vector files
-│   │   └── uploads/                    # Local storage for uploaded files
+│   │   ├── uploads/                    # Local storage for uploaded files
+│   │   └── history.db                  # SQLite database for chat & search history
 │   ├── requirements.txt                # Exact, compatible Python packages
 │   ├── .env.example                    # Template environment variables
 │   └── .env                            # Active configuration
@@ -139,12 +161,14 @@ Rag_projets/
 │   │   │   ├── ChatWindow.jsx          # Header, message scroll, suggested queries
 │   │   │   ├── ChatMessage.jsx         # User & assistant bubbles, metadata
 │   │   │   ├── ChatInput.jsx           # Auto-resizing textarea with Enter to submit
+│   │   │   ├── ChatHistorySidebar.jsx  # Persistent left sidebar: search & conversations
 │   │   │   ├── DocumentUpload.jsx      # Drag-and-drop dropzone with validation
 │   │   │   ├── DocumentList.jsx        # Document cards, chunk counts, delete action
+│   │   │   ├── UrlIngestModal.jsx      # Modal dialog for ingesting website URLs
 │   │   │   └── SourceReferences.jsx    # Collapsible source citations & excerpts
 │   │   ├── services/
-│   │   │   └── api.js                  # Frontend API client
-│   │   ├── App.jsx                     # Top-level state and sidebar layout
+│   │   │   └── api.js                  # Frontend API client (chat, docs, URLs, history)
+│   │   ├── App.jsx                     # Top-level state and 3-pane sidebar layout
 │   │   ├── main.jsx                    # React DOM root entry
 │   │   └── index.css                   # Glassmorphic dark design system
 │   ├── package.json
@@ -177,8 +201,8 @@ Before launching the backend, start Ollama and download the required models:
 # 1. Start Ollama (if not already running as a Windows service)
 ollama serve
 
-# 2. Pull the Llama 2 generation model (approx 3.8 GB)
-ollama pull llama2
+# 2. Pull the Qwen2.5 7B generation model (approx 4.7 GB)
+ollama pull qwen2.5:7b
 
 # 3. Pull the Nomic Embed Text embedding model (approx 274 MB)
 ollama pull nomic-embed-text
@@ -188,8 +212,8 @@ ollama list
 ```
 
 > **Why separate models?**
-> - `nomic-embed-text` converts document passages and questions into compact 768-dimensional numerical vectors optimized for semantic similarity search.
-> - `llama2` is the generative autoregressive LLM that reads the retrieved context and formulates natural language answers.
+> - `nomic-embed-text` converts document passages, web pages, and user questions into compact 768-dimensional numerical vectors optimized for semantic similarity search.
+> - `qwen2.5:7b` is the generative autoregressive LLM that reads the retrieved context and formulates natural language answers with high reasoning quality.
 
 ---
 
@@ -257,7 +281,7 @@ npm run dev
 | `HOST` | `127.0.0.1` | Host address to bind the FastAPI server |
 | `PORT` | `8000` | Port for the FastAPI server |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | URL of the local Ollama daemon |
-| `LLM_MODEL` | `llama2` | Model name for chat completion in Ollama |
+| `LLM_MODEL` | `qwen2.5:7b` | Model name for chat completion in Ollama |
 | `EMBEDDING_MODEL`| `nomic-embed-text` | Model name for vector embeddings |
 | `CHROMA_PERSIST_DIRECTORY` | `./data/chroma` | Local directory where ChromaDB stores SQLite & HNSW index |
 | `CHROMA_COLLECTION_NAME` | `rag_knowledge_base` | Dedicated vector collection name |
@@ -286,11 +310,11 @@ curl http://127.0.0.1:8000/health
 {
   "status": "healthy",
   "service": "rag-chatbot-backend",
-  "timestamp": "2026-10-13T15:56:41.793391",
+  "timestamp": "2026-10-18T12:00:00.000000",
   "vector_db": {
     "status": "connected",
     "collection": "rag_knowledge_base",
-    "total_indexed_chunks": 2
+    "total_indexed_chunks": 180
   }
 }
 ```
@@ -304,93 +328,114 @@ curl http://127.0.0.1:8000/health/ollama
   "status": "ok",
   "connected": true,
   "base_url": "http://localhost:11434",
-  "llm_model": "llama2",
+  "llm_model": "qwen2.5:7b",
   "llm_installed": true,
   "embedding_model": "nomic-embed-text",
   "embedding_installed": true,
-  "installed_models": ["nomic-embed-text:latest", "llama2:latest"]
+  "installed_models": ["nomic-embed-text:latest", "qwen2.5:7b:latest"]
 }
 ```
 
-### 2. Document Management
+### 2. Document & Web URL Ingestion
+
 #### `POST /documents/upload`
 Uploads a document via `multipart/form-data`:
 ```bash
-curl -X POST -F "file=@sample_ai_architecture.pdf" http://127.0.0.1:8000/documents/upload
+curl -X POST -F "file=@RAG_Complete_Notes.pdf" http://127.0.0.1:8000/documents/upload
 ```
 ```json
 {
-  "message": "Successfully indexed 'sample_ai_architecture.pdf' into 2 vector chunks.",
+  "message": "Successfully indexed 'RAG_Complete_Notes.pdf' into 42 vector chunks.",
   "document": {
     "document_id": "21c7b7a317433761",
-    "filename": "sample_ai_architecture.pdf",
+    "filename": "RAG_Complete_Notes.pdf",
     "file_type": ".pdf",
-    "file_size_bytes": 2681,
-    "chunk_count": 2,
-    "uploaded_at": "2026-10-13T16:04:18.448330"
+    "file_size_bytes": 1048576,
+    "chunk_count": 42,
+    "uploaded_at": "2026-10-18T06:00:00.000000"
   }
 }
 ```
 
-#### `GET /documents`
+#### `POST /api/ingest-url`
+Ingests and chunks a public webpage with SSRF protections:
 ```bash
-curl http://127.0.0.1:8000/documents
+curl -X POST http://127.0.0.1:8000/api/ingest-url \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://python.langchain.com/docs/introduction/"}'
 ```
 ```json
 {
-  "documents": [
-    {
-      "document_id": "21c7b7a317433761",
-      "filename": "sample_ai_architecture.pdf",
-      "file_type": ".pdf",
-      "file_size_bytes": 2681,
-      "chunk_count": 2,
-      "uploaded_at": "2026-10-13T16:04:18.448330"
-    }
-  ],
-  "total_documents": 1,
-  "total_chunks": 2
+  "message": "Successfully scraped and indexed URL into 12 chunks.",
+  "source": {
+    "source_id": "url_d98f7e2a",
+    "source_type": "url",
+    "title": "Introduction | LangChain",
+    "url": "https://python.langchain.com/docs/introduction/",
+    "chunk_count": 12,
+    "created_at": "2026-10-18T06:15:00.000000"
+  }
 }
+```
+
+#### `GET /api/sources` or `GET /documents`
+Returns all indexed knowledge sources (both uploaded files and indexed URLs):
+```bash
+curl http://127.0.0.1:8000/api/sources
 ```
 
 #### `DELETE /documents/{document_id}`
 ```bash
 curl -X DELETE http://127.0.0.1:8000/documents/21c7b7a317433761
 ```
-```json
-{
-  "message": "Document '21c7b7a317433761' and all associated chunks were successfully deleted.",
-  "document_id": "21c7b7a317433761",
-  "deleted_chunks_count": 2
-}
+
+### 3. Persistent Conversation & Search History
+
+#### `GET /api/conversations`
+List all user conversation sessions:
+```bash
+curl http://127.0.0.1:8000/api/conversations
 ```
 
-### 3. RAG Chat
+#### `GET /api/conversations/{conversation_id}/messages`
+Retrieve all Q&A turns for an active conversation:
+```bash
+curl http://127.0.0.1:8000/api/conversations/conv_abc123/messages
+```
+
+#### `GET /api/search-history`
+Filter previous questions and searches:
+```bash
+curl "http://127.0.0.1:8000/api/search-history?query=rag"
+```
+
+### 4. RAG Chat
 #### `POST /chat`
 ```bash
 curl -X POST http://127.0.0.1:8000/chat \
   -H "Content-Type: application/json" \
   -d '{
-    "question": "What is HNSW and what does it do?",
+    "question": "What is RAG?",
+    "conversation_id": "conv_abc123",
     "history": []
   }'
 ```
 ```json
 {
-  "question": "What is HNSW and what does it do?",
-  "answer": "Based on the provided context, HNSW (Hierarchical Navigable Small World) is an algorithm used for approximate nearest neighbor search that provides sub-linear search time while maintaining high accuracy...",
+  "question": "What is RAG?",
+  "answer": "Based on the provided Context, RAG stands for Retrieval-Augmented Generation. It is a technique that allows a Large Language Model (LLM) to answer questions using information retrieved from external documents...",
   "sources": [
     {
       "document_id": "21c7b7a317433761",
-      "document_name": "sample_ai_architecture.pdf",
+      "document_name": "RAG_Complete_Notes.pdf",
       "page_number": 1,
       "chunk_id": "21c7b7a317433761_p1_c0",
-      "excerpt": "Retrieval-Augmented Generation (RAG) Architecture\nPage 1: Fundamental Concepts and Vector Stores\n1. Vector Embeddings represent words and passages as dense mathematical vectors.\n2. ChromaDB is an open-source, lightweight embedding database...",
-      "relevance_score": 0.885
+      "excerpt": "Retrieval-Augmented Generation (RAG)\nBeginner-friendly notes for learning RAG with LangChain...",
+      "relevance_score": 0.78
     }
   ],
-  "model": "llama2",
-  "duration_seconds": 18.4
+  "model": "qwen2.5:7b",
+  "duration_seconds": 12.4
 }
 ```
 
@@ -399,15 +444,17 @@ curl -X POST http://127.0.0.1:8000/chat \
 ## 10. End-to-End Testing Checklist
 
 - [x] **Backend Health**: `GET /health` returns status `healthy` with connected ChromaDB.
-- [x] **Ollama Health**: `GET /health/ollama` confirms `llama2` and `nomic-embed-text` are ready.
-- [x] **PDF Document Ingestion**: Successfully extracts page-aware chunks and stores them in ChromaDB.
-- [x] **TXT Document Ingestion**: Successfully decodes UTF-8/Latin-1 text and creates embeddings.
+- [x] **Ollama Health**: `GET /health/ollama` confirms `qwen2.5:7b` and `nomic-embed-text` are ready.
+- [x] **PDF & TXT Ingestion**: Extracts page-aware chunks and stores them in ChromaDB.
+- [x] **WebBase URL Ingestion**: Validates URLs against SSRF/private networks, scrapes readable content, and indexes into vector storage.
+- [x] **SQLite Chat & Search History**: Automatically tracks conversation sessions, messages, and search queries in `history.db`.
+- [x] **Permanent Sidebar Navigation**: Chat history is visible at all times with real-time title search and inline session switching.
 - [x] **Duplicate Ingestion Prevention**: Uploading an identical document returns its existing record without redundant re-indexing.
-- [x] **Empty Knowledge Base Handling**: When no documents are uploaded, the chatbot informs the user to upload a document first.
-- [x] **Grounded RAG Retrieval**: When asking document-specific questions, Llama 2 answers strictly from retrieved context and cites sources with page numbers.
-- [x] **Document Deletion**: `DELETE /documents/{id}` purges all chunks from ChromaDB and updates document count immediately.
-- [x] **Database Persistence**: Restarting the FastAPI server preserves all existing vector embeddings in `./data/chroma`.
-- [x] **Frontend Experience**: Drag-and-drop file upload, realtime status pills, message bubbles, collapsible source references drawer, preset sample questions, and clear chat.
+- [x] **Empty Knowledge Base Handling**: When no documents are uploaded, the chatbot informs the user to upload a document or add a URL first.
+- [x] **Grounded RAG Retrieval**: When asking document-specific questions, Qwen2.5 7B answers strictly from retrieved context and cites sources with page numbers and similarity scores.
+- [x] **Document & Source Deletion**: `DELETE /documents/{id}` purges all chunks from ChromaDB and updates counts immediately.
+- [x] **Database Persistence**: Restarting the FastAPI server preserves all vector embeddings in `./data/chroma` and chat history in `./data/history.db`.
+- [x] **Frontend Experience**: Drag-and-drop file upload, URL modal, realtime status pills, message bubbles, collapsible source references drawer, preset sample questions, and clear chat.
 
 ---
 
@@ -417,9 +464,9 @@ curl -X POST http://127.0.0.1:8000/chat \
 - **Cause**: Ollama background service is not running.
 - **Solution**: Open a terminal and run `ollama serve`. Verify with `curl http://localhost:11434/api/tags`.
 
-### 2. "Model 'llama2' not found in Ollama"
+### 2. "Model 'qwen2.5:7b' not found in Ollama"
 - **Cause**: The model has not been pulled to your local machine.
-- **Solution**: Run `ollama pull llama2` (and `ollama pull nomic-embed-text` for embeddings).
+- **Solution**: Run `ollama pull qwen2.5:7b` (and `ollama pull nomic-embed-text` for embeddings).
 
 ### 3. "No extractable text found in PDF"
 - **Cause**: The PDF is an image scan without a digital text layer.
@@ -430,30 +477,40 @@ curl -X POST http://127.0.0.1:8000/chat \
 - **Solution**: Ensure your frontend URL (e.g., `http://127.0.0.1:5173`) is listed in `CORS_ORIGINS` inside `backend/.env`.
 
 ### 5. Slow Generation on First Question
-- **Explanation**: The first time Llama 2 runs, Ollama loads the 3.8GB model weights from disk into memory. Subsequent queries will be significantly faster as the model stays cached in RAM/VRAM.
+- **Explanation**: The first time Qwen2.5 7B runs, Ollama loads the model weights from disk into memory. Subsequent queries are significantly faster as the model remains cached in RAM/VRAM.
 
 ---
 
 ## 12. NexusRAG 3-Pane UI Redesign & Theme Guide
 
 ### Design Overview
-- **Default Theme**: Warm light "paper" theme (`#FAF8F5` base, `#FFFFFF` surfaces, `#0F766E` teal accent, Inter + JetBrains Mono typography).
-- **Dark Theme**: Midnight theme (`#111110` base, `#1A1918` surface, `#2DD4BF` teal accent).
+- **Default Theme**: Midnight dark theme (`#111110` base, `#1A1918` surface, `#2DD4BF` teal accent, Inter + JetBrains Mono typography).
+- **Light Theme**: Warm light "paper" theme (`#FAF8F5` base, `#FFFFFF` surfaces, `#0F766E` teal accent).
 - **3-Pane Desktop Layout**:
-  1. **Library Rail (280px)**: Single health status pill ("All systems online" with popover), document search (`Ctrl+K`), scoped document selection checkboxes, per-file multi-stage ingest progress (`Uploading → Parsing → Chunking → Embedding → Ready`), and upload trigger.
-  2. **Chat Workspace (720px max column)**: Slim top bar with editable title, model indicator badge, theme toggle, new/clear chat actions, welcome card with 3 document-tailored prompt suggestions, real-time token streaming, and inline citation chips `[1]`.
-  3. **Sources Panel (360px collapsible)**: Right-side pane displaying document names, page numbers, relevance score bars with percentages, and clamped chunk excerpts. Clicking any `[1]` chip in the chat highlights and scrolls directly to that source card.
+  1. **Permanent History & Ingestion Rail (280px)**:
+     - Header with app brand and real-time backend health badge.
+     - `+ New Conversation` primary action.
+     - Fast real-time search field to filter previous chats and question threads.
+     - Active conversation list with turn counts, relative timestamps, and deletion.
+     - Bottom-docked source counters (`Indexed Sources` + chunk count) with quick-access `+ Upload Files` and `+ Add Website URL` buttons.
+  2. **Chat Workspace (Adaptive center column)**:
+     - Minimal top bar with conversation title, `Clear Chat`, theme toggle, and collapsible `Sources` trigger.
+     - Clean message thread supporting user messages, assistant reasoning, and inline citation chips.
+     - Bottom prompt composer with document scope filter (`All documents` or targeted source), fast keyboard shortcuts, and send button.
+  3. **Sources Panel (Collapsible right rail)**:
+     - Displays retrieved source passages with similarity percentage badges, document/URL badges, page numbers, and expandable excerpts.
+     - Interactive click-through highlighting matching passages cited in the assistant's reply.
 
 ### Keyboard Shortcuts
 - `/` — Focus question composer
-- `Ctrl + K` / `Cmd + K` — Focus document search
-- `Esc` — Close slide-over drawers and dismiss active citation highlight
+- `Esc` — Close modals / slide-over drawers and dismiss active citation highlight
 - `Enter` — Send question (`Shift + Enter` for multi-line prompt)
 
 ### How to Switch Themes
 Click the **Sun / Moon** icon in the chat header bar. Your preference is automatically stored in `localStorage` under `nexusrag_theme` and defaults to system `prefers-color-scheme` on first launch.
+Click the **Sun / Moon** icon in the chat header bar. Your preference is automatically stored in `localStorage` under `nexusrag_theme` and defaults to system `prefers-color-scheme` on first launch.
 
 ### Hardware Speed Optimization Tip
-If CPU generation takes ~100s with Llama 2 (7B), streaming tokens makes the response feel immediate. To cut actual response times by 3–5x:
-1. Pull a lighter local model: `ollama run llama3.2:3b`
-2. Update `OLLAMA_LLM_MODEL=llama3.2:3b` in `backend/.env`.
+If CPU generation takes longer on lower-spec hardware with Qwen2.5 (7B), streaming tokens makes the response feel immediate. To cut actual response times further:
+1. Pull a lighter local model: `ollama run qwen2.5:3b` or `ollama run llama3.2:3b`
+2. Update `LLM_MODEL=qwen2.5:3b` in `backend/.env`.

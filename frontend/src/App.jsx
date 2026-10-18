@@ -4,6 +4,7 @@ import { apiService } from './services/api';
 import DocumentRail from './components/DocumentRail';
 import ChatWindow from './components/ChatWindow';
 import SourcesPanel from './components/SourcesPanel';
+import WebUrlIngestModal from './components/WebUrlIngestModal';
 
 export default function App() {
   // Theme state: defaults to 'light', remembers choice, respects prefers-color-scheme
@@ -29,7 +30,7 @@ export default function App() {
   const [backendOnline, setBackendOnline] = useState(false);
   const [ollamaHealth, setOllamaHealth] = useState({
     connected: false,
-    llm: 'llama2',
+    llm: 'qwen2.5:7b',
     embed: 'nomic-embed-text',
   });
 
@@ -39,9 +40,15 @@ export default function App() {
   const [selectedDocIds, setSelectedDocIds] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState([]);
 
-  // Chat States
+  // Persistent Conversation & History States
+  const [conversations, setConversations] = useState([]);
+  const [activeConversationId, setActiveConversationId] = useState(() => {
+    return localStorage.getItem('nexusrag_active_conv') || null;
+  });
   const [conversationTitle, setConversationTitle] = useState('Research Workspace');
   const [messages, setMessages] = useState([]);
+
+  // Chat Execution States
   const [composerInput, setComposerInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
@@ -52,13 +59,13 @@ export default function App() {
   // UI Panels & Drawers
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [libraryOpen, setLibraryOpen] = useState(true);
+  const [webModalOpen, setWebModalOpen] = useState(false);
   const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false);
   const [dragOverlayActive, setDragOverlayActive] = useState(false);
   const [toasts, setToasts] = useState([]);
 
   // Refs
   const abortControllerRef = useRef(null);
-  const searchInputRef = useRef(null);
   const composerRef = useRef(null);
   const dragCounterRef = useRef(0);
 
@@ -82,15 +89,58 @@ export default function App() {
       const docs = data.documents || [];
       setDocuments(docs);
       setTotalChunks(data.total_chunks || 0);
-      // Default: select all documents
       setSelectedDocIds((prev) => {
         if (prev.length === 0) return docs.map((d) => d.document_id);
-        // keep only docs that still exist
         const valid = prev.filter((id) => docs.some((d) => d.document_id === id));
         return valid.length > 0 ? valid : docs.map((d) => d.document_id);
       });
     } catch (err) {
       console.error('Failed to list documents:', err);
+    }
+  };
+
+  // Conversations fetching
+  const refreshConversations = async () => {
+    try {
+      const res = await apiService.listConversations();
+      const list = res.conversations || [];
+      setConversations(list);
+    } catch (err) {
+      console.error('Failed to load conversations:', err);
+    }
+  };
+
+  // Load active conversation details from SQLite
+  const loadConversation = async (convId) => {
+    if (!convId) return;
+    try {
+      const data = await apiService.getConversation(convId);
+      if (data) {
+        setActiveConversationId(data.conversation_id);
+        setConversationTitle(data.title || 'Research Workspace');
+        localStorage.setItem('nexusrag_active_conv', data.conversation_id);
+
+        const loadedMessages = (data.messages || []).map((m) => ({
+          role: m.role,
+          content: m.content,
+          sources: m.sources || [],
+          model: m.model || ollamaHealth.llm,
+          durationSeconds: m.duration_seconds,
+          timestamp: new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        }));
+        setMessages(loadedMessages);
+
+        // Populate active sources from latest assistant message
+        const lastAssistant = [...loadedMessages].reverse().find((m) => m.role === 'assistant' && m.sources?.length > 0);
+        if (lastAssistant) {
+          setActiveSources(lastAssistant.sources);
+        } else {
+          setActiveSources([]);
+        }
+      }
+    } catch (err) {
+      console.error(`Failed to load conversation ${convId}:`, err);
+      addToast('error', `Failed to open conversation: ${err.message}`);
     }
   };
 
@@ -106,17 +156,25 @@ export default function App() {
       const ollama = await apiService.getOllamaHealth();
       setOllamaHealth({
         connected: ollama.connected && ollama.llm_installed && ollama.embedding_installed,
-        llm: ollama.llm_model || 'llama2',
+        llm: ollama.llm_model || 'qwen2.5:7b',
         embed: ollama.embedding_model || 'nomic-embed-text',
       });
     } catch {
-      setOllamaHealth({ connected: false, llm: 'llama2', embed: 'nomic-embed-text' });
+      setOllamaHealth({ connected: false, llm: 'qwen2.5:7b', embed: 'nomic-embed-text' });
     }
   };
 
   useEffect(() => {
     checkHealth();
     refreshDocuments();
+    refreshConversations();
+
+    // Reopen last active conversation if preserved
+    const savedConv = localStorage.getItem('nexusrag_active_conv');
+    if (savedConv) {
+      loadConversation(savedConv);
+    }
+
     const interval = setInterval(checkHealth, 30000);
     return () => clearInterval(interval);
   }, []);
@@ -124,7 +182,6 @@ export default function App() {
   // Global Keyboard Shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // '/' focuses composer (if not in another input)
       if (
         e.key === '/' &&
         document.activeElement.tagName !== 'INPUT' &&
@@ -134,16 +191,10 @@ export default function App() {
         composerRef.current?.focus();
       }
 
-      // 'Ctrl+K' or 'Cmd+K' focuses document search
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-
-      // 'Esc' closes drawers and clears active source highlight
       if (e.key === 'Escape') {
         setMobileLibraryOpen(false);
         setHighlightedSourceId(null);
+        setWebModalOpen(false);
       }
     };
 
@@ -176,15 +227,23 @@ export default function App() {
     }
   };
 
+  // Website URL Ingestion Callback
+  const handleIngestUrl = async (url, refresh) => {
+    const res = await apiService.ingestUrl(url, refresh);
+    addToast('success', res.message || 'Website URL indexed successfully');
+    await refreshDocuments();
+    return res;
+  };
+
   // Upload handler with staged ingest progress
   const handleUploadFiles = async (files) => {
-    const MAX_SIZE = 15 * 1024 * 1024; // 15 MB
-    const validExtensions = ['.pdf', '.txt'];
+    const MAX_SIZE = 15 * 1024 * 1024;
+    const validExtensions = ['.pdf', '.txt', '.docx'];
 
     for (const file of files) {
       const ext = '.' + file.name.split('.').pop().toLowerCase();
       if (!validExtensions.includes(ext)) {
-        addToast('error', `Unsupported file type: ${file.name}. Only PDF and TXT allowed.`);
+        addToast('error', `Unsupported file type: ${file.name}. Allowed: ${validExtensions.join(', ')}.`);
         continue;
       }
       if (file.size > MAX_SIZE) {
@@ -198,7 +257,6 @@ export default function App() {
         { id: fileId, name: file.name, stage: 'Uploading', progress: 20 },
       ]);
 
-      // Stage progression simulation while backend processes
       const t1 = setTimeout(() => {
         setUploadingFiles((prev) =>
           prev.map((item) => (item.id === fileId ? { ...item, stage: 'Parsing', progress: 45 } : item))
@@ -229,7 +287,7 @@ export default function App() {
 
         addToast(
           'success',
-          `${res.filename || file.name} added, ${res.chunk_count || 0} chunks indexed`
+          `${res.document?.filename || file.name} added, ${res.document?.chunk_count || 0} chunks indexed`
         );
 
         setTimeout(() => {
@@ -297,7 +355,7 @@ export default function App() {
     }
   };
 
-  // Core Chat Execution (Streaming with fallback)
+  // Core Chat Execution (Streaming with fallback and persistent SQLite ID tracking)
   const executeChatQuery = async (question, historyPayload, newMessagesList) => {
     const startTime = Date.now();
     setIsGenerating(true);
@@ -310,23 +368,35 @@ export default function App() {
 
     let accumulatedAnswer = '';
     let retrievedSources = [];
+    let receivedConvId = activeConversationId;
 
     await apiService.streamChat({
       question,
       history: historyPayload,
       documentIds: scopedDocs,
+      conversationId: activeConversationId,
       signal: controller.signal,
-      onSources: (sources) => {
+      onSources: (sources, convId) => {
         retrievedSources = sources || [];
         setStreamingSources(retrievedSources);
         setActiveSources(retrievedSources);
+        if (convId) {
+          receivedConvId = convId;
+          setActiveConversationId(convId);
+          localStorage.setItem('nexusrag_active_conv', convId);
+        }
         if (retrievedSources.length > 0 && !sourcesOpen) {
           setSourcesOpen(true);
         }
       },
-      onToken: (token) => {
+      onToken: (token, convId) => {
         accumulatedAnswer += token;
         setStreamingContent(accumulatedAnswer);
+        if (convId && !receivedConvId) {
+          receivedConvId = convId;
+          setActiveConversationId(convId);
+          localStorage.setItem('nexusrag_active_conv', convId);
+        }
       },
       onDone: (data) => {
         const durationSec = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -334,6 +404,13 @@ export default function App() {
         setStreamingContent('');
         setStreamingSources([]);
         abortControllerRef.current = null;
+
+        if (data?.conversation_id) {
+          setActiveConversationId(data.conversation_id);
+          localStorage.setItem('nexusrag_active_conv', data.conversation_id);
+        }
+
+        refreshConversations();
 
         if (data?.aborted) {
           if (accumulatedAnswer) {
@@ -381,23 +458,23 @@ export default function App() {
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         };
         setMessages([...newMessagesList, errorMsg]);
+        refreshConversations();
       },
     });
   };
 
-  // 1. Regular Send
+  // Regular Send Message
   const handleSendMessage = async (textToSend) => {
     const question = textToSend?.trim() || composerInput.trim();
     if (!question || isGenerating) return;
 
     if (documents.length === 0) {
-      addToast('error', 'Please upload at least one document before asking questions.');
+      addToast('error', 'Please upload a document or index a website URL before asking questions.');
       return;
     }
 
     setComposerInput('');
 
-    // Update conversation title from first question if untouched
     if (messages.length === 0 && conversationTitle === 'Research Workspace') {
       const cleanTitle = question.slice(0, 32).trim();
       setConversationTitle(cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1));
@@ -420,19 +497,17 @@ export default function App() {
     executeChatQuery(question, historyPayload, newMessages);
   };
 
-  // 2. Inline Edit & Re-search (Modifies older question in-place, replaces following response)
+  // Inline Edit Question
   const handleEditSubmit = (messageIndex, newQuestion) => {
     const trimmed = newQuestion.trim();
     if (!trimmed || isGenerating) return;
 
-    // Messages prior to this question form the history context
     const precedingMessages = messages.slice(0, messageIndex);
     const historyPayload = precedingMessages.map((m) => ({
       role: m.role,
       content: m.content,
     }));
 
-    // If editing the first question, update title as well
     if (messageIndex === 0) {
       const cleanTitle = trimmed.slice(0, 32).trim();
       setConversationTitle(cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1));
@@ -450,7 +525,7 @@ export default function App() {
     executeChatQuery(trimmed, historyPayload, newMessages);
   };
 
-  // 3. Regenerate
+  // Regenerate Response
   const handleRegenerateMessage = (index) => {
     if (isGenerating) return;
     for (let i = index - 1; i >= 0; i--) {
@@ -475,20 +550,39 @@ export default function App() {
     }
   };
 
+  // New Chat Session
   const handleNewChat = () => {
+    setActiveConversationId(null);
+    localStorage.removeItem('nexusrag_active_conv');
     setMessages([]);
     setActiveSources([]);
     setHighlightedSourceId(null);
     setConversationTitle('Research Workspace');
     setComposerInput('');
+    addToast('success', 'Started a new conversation');
   };
 
+  // Clear Chat in Current View
   const handleClearChat = () => {
     if (messages.length === 0) return;
-    if (window.confirm('Clear all messages in the current conversation?')) {
+    if (window.confirm('Clear all messages in the current view?')) {
       setMessages([]);
       setActiveSources([]);
       setHighlightedSourceId(null);
+    }
+  };
+
+  // Delete an entire conversation from SQLite
+  const handleDeleteConversation = async (convId) => {
+    try {
+      await apiService.deleteConversation(convId);
+      addToast('success', 'Conversation deleted');
+      if (activeConversationId === convId) {
+        handleNewChat();
+      }
+      refreshConversations();
+    } catch (err) {
+      addToast('error', `Failed to delete conversation: ${err.message}`);
     }
   };
 
@@ -522,30 +616,39 @@ export default function App() {
       {dragOverlayActive && (
         <div className="drop-overlay">
           <UploadCloud size={48} />
-          <div>Drop PDF or TXT to add to NexusRAG</div>
+          <div>Drop PDF, TXT, or DOCX to add to NexusRAG</div>
           <div style={{ fontSize: '0.85rem', fontWeight: 400, opacity: 0.85 }}>
             Up to 15 MB per file
           </div>
         </div>
       )}
 
-      {/* Pane 1: Left Rail (Library) */}
+      {/* Web URL Ingestion Modal */}
+      <WebUrlIngestModal
+        isOpen={webModalOpen}
+        onClose={() => setWebModalOpen(false)}
+        onIngestSuccess={handleIngestUrl}
+      />
+
+      {/* Pane 1: Permanent Left Rail (Conversation History & Bottom Upload Section) */}
       <DocumentRail
         documents={documents}
         totalChunks={totalChunks}
-        selectedDocIds={selectedDocIds}
-        onToggleDoc={handleToggleDoc}
-        onSelectAllDocs={handleSelectAllDocs}
-        onDeleteDoc={handleDeleteDoc}
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        onSelectConversation={loadConversation}
+        onNewConversation={handleNewChat}
+        onDeleteConversation={handleDeleteConversation}
+        onSearchHistory={(query) => apiService.searchHistory(query)}
         onUploadFiles={handleUploadFiles}
         uploadingFiles={uploadingFiles}
         backendOnline={backendOnline}
         ollamaHealth={ollamaHealth}
-        searchInputRef={searchInputRef}
         isOpenMobile={mobileLibraryOpen}
         onCloseMobile={() => setMobileLibraryOpen(false)}
         isCollapsed={!libraryOpen}
         onToggleCollapse={() => setLibraryOpen(false)}
+        onOpenWebModal={() => setWebModalOpen(true)}
       />
 
       {/* Pane 2: Center Chat Workspace */}
@@ -553,11 +656,9 @@ export default function App() {
         messages={messages}
         conversationTitle={conversationTitle}
         setConversationTitle={setConversationTitle}
-        onNewChat={handleNewChat}
         onClearChat={handleClearChat}
         theme={theme}
         onToggleTheme={toggleTheme}
-        modelName={ollamaHealth.llm}
         sourcesOpen={sourcesOpen}
         onToggleSources={() => setSourcesOpen(!sourcesOpen)}
         libraryOpen={libraryOpen}
@@ -576,8 +677,7 @@ export default function App() {
         onToggleDoc={handleToggleDoc}
         onSelectAllDocs={handleSelectAllDocs}
         onTriggerUpload={() => {
-          // Open file selector
-          const input = document.querySelector('.library-footer input[type="file"]');
+          const input = document.querySelector('.sidebar-bottom-upload-section input[type="file"]');
           input?.click();
         }}
         composerInput={composerInput}

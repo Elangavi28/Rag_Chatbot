@@ -16,6 +16,7 @@ from app.schemas.document import (
     DocumentDeleteResponse,
     DocumentInfo,
 )
+from app.services.database_service import get_database_service
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
@@ -71,6 +72,22 @@ async def upload_document(file: UploadFile = File(...)):
         uploaded_at=uploaded_at,
     )
 
+    # 6. Record source in SQLite metadata database
+    try:
+        db = get_database_service()
+        chunk_ids = [c.metadata.get("chunk_id", f"{doc_id}_c{i}") for i, c in enumerate(chunks)]
+        db.upsert_source(
+            source_id=doc_id,
+            source_type="file",
+            url_or_filename=clean_filename,
+            title=clean_filename,
+            ingestion_status="success",
+            chunk_count=stored_count,
+            chunk_ids=chunk_ids,
+        )
+    except Exception:
+        pass
+
     doc_info = DocumentInfo(
         document_id=doc_id,
         filename=clean_filename,
@@ -102,6 +119,12 @@ async def delete_document(document_id: str):
     """
     vector_store = get_vector_store_service()
     deleted_chunks = await asyncio.to_thread(vector_store.delete_document, document_id)
+
+    try:
+        db = get_database_service()
+        db.delete_source(document_id)
+    except Exception:
+        pass
 
     return DocumentDeleteResponse(
         message=f"Document '{document_id}' and all associated chunks were successfully deleted.",

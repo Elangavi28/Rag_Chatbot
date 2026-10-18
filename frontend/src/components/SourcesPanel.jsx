@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { BookOpen, X, FileText, ChevronDown, ChevronUp } from 'lucide-react';
+import { BookOpen, X, FileText, Globe, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
 
 export default function SourcesPanel({
   sources = [],
@@ -58,6 +58,7 @@ export default function SourcesPanel({
             const isHighlighted = highlightedSourceId === src.id;
             const isExpanded = !!expandedCards[src.id];
             const scorePercent = Math.round((src.score ?? 0.8) * 100);
+            const isWebSource = Boolean(src.url || src.source_type === 'url');
 
             return (
               <div
@@ -68,9 +69,13 @@ export default function SourcesPanel({
               >
                 <div className="source-card-header">
                   <div className="source-title-meta">
-                    <FileText size={14} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
-                    <span title={src.document || src.source_name || 'Document'}>
-                      {src.document || src.source_name || 'Document'}
+                    {isWebSource ? (
+                      <Globe size={14} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+                    ) : (
+                      <FileText size={14} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
+                    )}
+                    <span title={src.document || src.document_name || src.source_name || 'Document'}>
+                      {src.document || src.document_name || src.source_name || 'Document'}
                     </span>
                     {src.page && (
                       <span style={{ color: 'var(--text-dim)', fontSize: '0.74rem' }}>
@@ -90,8 +95,24 @@ export default function SourcesPanel({
                   </div>
                 </div>
 
+                {/* Display Web URL if present */}
+                {src.url && (
+                  <div className="source-url-link">
+                    <a
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={src.url}
+                      className="source-external-link"
+                    >
+                      <span className="source-url-text">{src.url}</span>
+                      <ExternalLink size={12} style={{ flexShrink: 0 }} />
+                    </a>
+                  </div>
+                )}
+
                 <div className={`source-chunk-text ${isExpanded ? '' : 'clamped'}`}>
-                  {src.text || src.chunk_text || ''}
+                  {src.text || src.excerpt || src.chunk_text || ''}
                 </div>
 
                 <button

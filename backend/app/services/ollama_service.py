@@ -25,7 +25,7 @@ class OllamaService:
     async def check_health(self) -> Dict[str, Any]:
         """
         Queries Ollama API to verify connectivity and availability of both
-        the generation model (Llama 2) and embedding model.
+        the generation model (Qwen 2.5) and embedding model.
         """
         url = f"{self.base_url}/api/tags"
         try:
@@ -43,7 +43,7 @@ class OllamaService:
             data = response.json()
             models: List[str] = [m.get("name", "") for m in data.get("models", [])]
 
-            # Model names might appear as "llama2:latest" or "llama2"
+            # Model names might appear with or without tag e.g. "qwen2.5:7b"
             has_llm = any(self.model_name in m for m in models)
             has_embed = any(self.embedding_model_name in m for m in models)
 

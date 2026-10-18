@@ -29,6 +29,7 @@ export const apiService = {
     return handleResponse(res);
   },
 
+  // Document Management
   async listDocuments() {
     const res = await fetch(`${API_BASE_URL}/documents`);
     return handleResponse(res);
@@ -52,11 +53,75 @@ export const apiService = {
     return handleResponse(res);
   },
 
-  async sendChat(question, history = [], documentIds = null) {
+  // Website URL Ingestion & Sources
+  async ingestUrl(url, refresh = false) {
+    const res = await fetch(`${API_BASE_URL}/api/ingest-url`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, refresh }),
+    });
+    return handleResponse(res);
+  },
+
+  async listSources() {
+    const res = await fetch(`${API_BASE_URL}/api/sources`);
+    return handleResponse(res);
+  },
+
+  async deleteSource(sourceId) {
+    const res = await fetch(`${API_BASE_URL}/api/sources/${encodeURIComponent(sourceId)}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
+
+  // Conversations & History
+  async listConversations(sessionId = null) {
+    const url = sessionId
+      ? `${API_BASE_URL}/api/conversations?session_id=${encodeURIComponent(sessionId)}`
+      : `${API_BASE_URL}/api/conversations`;
+    const res = await fetch(url);
+    return handleResponse(res);
+  },
+
+  async getConversation(conversationId) {
+    const res = await fetch(`${API_BASE_URL}/api/conversations/${encodeURIComponent(conversationId)}`);
+    return handleResponse(res);
+  },
+
+  async createConversation(title = 'New Research Chat', sessionId = 'default-user') {
+    const res = await fetch(`${API_BASE_URL}/api/conversations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, session_id: sessionId }),
+    });
+    return handleResponse(res);
+  },
+
+  async deleteConversation(conversationId) {
+    const res = await fetch(`${API_BASE_URL}/api/conversations/${encodeURIComponent(conversationId)}`, {
+      method: 'DELETE',
+    });
+    return handleResponse(res);
+  },
+
+  async searchHistory(query) {
+    const res = await fetch(`${API_BASE_URL}/api/search-history?q=${encodeURIComponent(query)}`);
+    return handleResponse(res);
+  },
+
+  // Chat APIs
+  async sendChat(question, history = [], documentIds = null, conversationId = null, sessionId = 'default-user') {
     const res = await fetch(`${API_BASE_URL}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question, history, document_ids: documentIds }),
+      body: JSON.stringify({
+        question,
+        history,
+        document_ids: documentIds,
+        conversation_id: conversationId,
+        session_id: sessionId,
+      }),
     });
     return handleResponse(res);
   },
@@ -68,6 +133,8 @@ export const apiService = {
     question,
     history = [],
     documentIds = null,
+    conversationId = null,
+    sessionId = 'default-user',
     onSources,
     onToken,
     onDone,
@@ -78,7 +145,13 @@ export const apiService = {
       const res = await fetch(`${API_BASE_URL}/chat/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, history, document_ids: documentIds }),
+        body: JSON.stringify({
+          question,
+          history,
+          document_ids: documentIds,
+          conversation_id: conversationId,
+          session_id: sessionId,
+        }),
         signal,
       });
 
@@ -103,9 +176,9 @@ export const apiService = {
           try {
             const data = JSON.parse(line);
             if (data.type === 'sources' && onSources) {
-              onSources(data.sources);
+              onSources(data.sources, data.conversation_id);
             } else if (data.type === 'token' && onToken) {
-              onToken(data.token);
+              onToken(data.token, data.conversation_id);
             } else if (data.type === 'done' && onDone) {
               onDone(data);
             } else if (data.type === 'error' && onError) {
