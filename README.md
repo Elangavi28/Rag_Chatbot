@@ -6,7 +6,7 @@ NexusRAG enables users to upload PDF and TXT documents, ingest online articles a
 
 ---
 
-## 📸 Interface & Live Demo Showcase
+## 📸 Interface
 
 ### 💬 Interactive RAG Workspace & Grounded Sources
 > Modern 3-pane layout featuring a permanently visible left sidebar with search history and instant upload actions, real-time grounded Q&A with Qwen2.5 7B, and an interactive right-hand retrieved sources panel.
